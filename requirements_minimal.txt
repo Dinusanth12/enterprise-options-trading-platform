@@ -1,0 +1,30 @@
+# Core Dependencies (Essential for running the application)
+streamlit>=1.28.0
+fastapi>=0.104.0
+uvicorn>=0.24.0
+requests>=2.31.0
+pandas>=2.1.0
+numpy>=1.24.0
+plotly>=5.17.0
+yfinance>=0.2.18
+scipy>=1.11.0
+
+# Database and Authentication (Production features)
+sqlalchemy>=2.0.0
+python-jose[cryptography]>=3.3.0
+passlib[bcrypt]>=1.7.4
+python-multipart>=0.0.6
+
+# Machine Learning (Core ML features)
+scikit-learn>=1.3.0
+
+# Utilities
+python-dotenv>=1.0.0
+pydantic>=2.3.0
+
+# Optional: For advanced features (install only if needed)
+# psycopg2-binary>=2.9.0  # For PostgreSQL
+# redis>=5.0.0            # For caching
+# tensorflow>=2.13.0      # For advanced ML models
+# statsmodels>=0.14.0     # For GARCH models
+# arch>=6.2.0             # For GARCH models
