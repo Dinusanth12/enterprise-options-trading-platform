@@ -300,9 +300,14 @@ class SecurityUtils:
         import secrets
         import string
         
-        alphabet = string.ascii_letters + string.digits + "!@#$%^&*"
-        password = ''.join(secrets.choice(alphabet) for i in range(12))
-        return password
+        # One character from each class validate_password_strength requires, then fill and
+        # shuffle. Drawing all 12 from the pooled alphabet failed its own check about 1 time in 6.
+        classes = [string.ascii_uppercase, string.ascii_lowercase, string.digits, "!@#$%^&*"]
+        chars = [secrets.choice(c) for c in classes]
+        alphabet = "".join(classes)
+        chars += [secrets.choice(alphabet) for _ in range(12 - len(chars))]
+        secrets.SystemRandom().shuffle(chars)
+        return "".join(chars)
     
     @staticmethod
     def rate_limit_check(user_id: int, action: str, limit: int = 100) -> bool:

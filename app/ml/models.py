@@ -252,7 +252,7 @@ class GARCHModel:
         # Fit GARCH model
         self.model = arch_model(
             returns_centered,
-            vol=model_type,
+            vol=self.model_type,
             p=self.p,
             q=self.q,
             dist='normal'
