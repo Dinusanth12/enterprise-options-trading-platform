@@ -104,7 +104,7 @@ You'll know everything is working when you see:
 
 ### Testing the System
 ```bash
-python test_improvements.py
+python scripts/check_improvements.py
 ```
 
 ### Manual Backend Start
@@ -122,7 +122,7 @@ python run_enterprise_frontend.py
 If you encounter any issues:
 1. Check the **API Status** in the application header
 2. Look for **error messages** in the interface
-3. Run the **test script**: `python test_improvements.py`
+3. Run the **test script**: `python scripts/check_improvements.py`
 4. Restart the application: `python start_app.py`
 
 The application is now designed to be **easy for simple minded users** with clear feedback and helpful error messages throughout.
