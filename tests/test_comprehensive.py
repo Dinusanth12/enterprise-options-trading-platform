@@ -23,10 +23,32 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.models.database import User, Portfolio, Position, Trade, RiskMetric, MarketData
 from app.auth.security import SecurityManager, UserAuth, TokenManager, SecurityUtils
-from app.ml.models import VolatilityLSTM, NeuralOptionPricing, GARCHModel, HiddenMarkovModel, EnsembleRiskModel
-from app.api.price import calculate_option_price
-from app.api.greeks import calculate_greeks
-from app.api.monte_carlo import monte_carlo_option_price
+# The ML stack (TensorFlow, PyTorch, statsmodels, arch) is several GB. CI installs the light
+# requirements only, so the ML class skips there and runs wherever the full stack is installed.
+try:
+    from app.ml.models import VolatilityLSTM, NeuralOptionPricing, GARCHModel, HiddenMarkovModel, EnsembleRiskModel
+    ML_AVAILABLE = True
+except ImportError:
+    ML_AVAILABLE = False
+from fastapi.testclient import TestClient
+from app.main import app
+from app.core.monte_carlo import MonteCarlo
+
+client = TestClient(app)
+
+ATM = {
+    "spot_price": 100.0,
+    "strike_price": 100.0,
+    "time_to_expiry": 1.0,
+    "volatility": 0.2,
+    "risk_free_rate": 0.05,
+}
+
+
+def post(path, **body):
+    r = client.post("/api/v1" + path, json={**ATM, **body})
+    assert r.status_code == 200, r.text
+    return r.json()
 
 class TestDatabaseModels:
     """Test database models and operations."""
@@ -43,8 +65,22 @@ class TestDatabaseModels:
         assert user.username == "testuser"
         assert user.email == "test@example.com"
         assert user.full_name == "Test User"
-        assert user.is_active == True
-        assert user.is_superuser == False
+
+    def test_user_defaults_apply_on_insert(self):
+        """Column defaults are set by the INSERT, so check them on a saved row."""
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from app.models.database import Base
+
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine, tables=[User.__table__])
+        with sessionmaker(bind=engine)() as session:
+            session.add(User(username="testuser", email="test@example.com",
+                             hashed_password="x", full_name="Test User"))
+            session.commit()
+            saved = session.query(User).one()
+            assert saved.is_active is True
+            assert saved.is_superuser is False
     
     def test_portfolio_creation(self):
         """Test portfolio model creation."""
@@ -160,7 +196,7 @@ class TestAuthentication:
     
     def test_token_creation(self):
         """Test JWT token creation and verification."""
-        user_data = {"username": "testuser", "user_id": 1}
+        user_data = {"sub": "testuser", "user_id": 1}
         
         # Create access token
         access_token = self.security_manager.create_access_token(user_data)
@@ -175,7 +211,7 @@ class TestAuthentication:
     
     def test_refresh_token(self):
         """Test refresh token functionality."""
-        user_data = {"username": "testuser", "user_id": 1}
+        user_data = {"sub": "testuser", "user_id": 1}
         
         # Create refresh token
         refresh_token = self.security_manager.create_refresh_token(user_data)
@@ -216,6 +252,7 @@ class TestAuthentication:
         assert len(password) == 12
         assert self.security_utils.validate_password_strength(password)
 
+@pytest.mark.skipif(not ML_AVAILABLE, reason="ML stack not installed (requirements.txt)")
 class TestMLModels:
     """Test machine learning models."""
     
@@ -323,92 +360,41 @@ class TestMLModels:
         assert 'var_95' in features.columns
 
 class TestOptionPricing:
-    """Test option pricing calculations."""
-    
+    """Option pricing through the real /api/v1 routes."""
+
     def test_black_scholes_call(self):
-        """Test Black-Scholes call option pricing."""
-        params = {
-            "option_type": "call",
-            "spot_price": 100.0,
-            "strike_price": 100.0,
-            "time_to_expiry": 1.0,
-            "volatility": 0.2,
-            "risk_free_rate": 0.05
-        }
-        
-        result = calculate_option_price(**params)
-        
-        assert "price" in result
-        assert "greeks" in result
-        assert result["price"] > 0
-        assert "delta" in result["greeks"]
-        assert "gamma" in result["greeks"]
-        assert "vega" in result["greeks"]
-        assert "theta" in result["greeks"]
-        assert "rho" in result["greeks"]
-    
-    def test_black_scholes_put(self):
-        """Test Black-Scholes put option pricing."""
-        params = {
-            "option_type": "put",
-            "spot_price": 100.0,
-            "strike_price": 100.0,
-            "time_to_expiry": 1.0,
-            "volatility": 0.2,
-            "risk_free_rate": 0.05
-        }
-        
-        result = calculate_option_price(**params)
-        
-        assert "price" in result
-        assert "greeks" in result
-        assert result["price"] > 0
-        assert result["greeks"]["delta"] < 0  # Put delta should be negative
-    
+        result = post("/price", option_type="call", model="black_scholes")
+        assert result["price"] == pytest.approx(10.4506, abs=1e-3)  # textbook ATM call
+
+    def test_put_call_parity(self):
+        call = post("/price", option_type="call", model="black_scholes")["price"]
+        put = post("/price", option_type="put", model="black_scholes")["price"]
+        assert call - put == pytest.approx(100.0 - 100.0 * np.exp(-0.05), abs=1e-6)
+
+    @pytest.mark.parametrize("model, tol", [("binomial", 0.05), ("monte_carlo", 0.25)])
+    def test_models_agree_with_black_scholes(self, model, tol):
+        bs = post("/price", option_type="call", model="black_scholes")["price"]
+        other = post("/price", option_type="call", model=model, steps=500, simulations=50000)["price"]
+        assert abs(other - bs) < tol
+
     def test_greeks_calculation(self):
-        """Test Greeks calculation."""
-        params = {
-            "option_type": "call",
-            "spot_price": 100.0,
-            "strike_price": 100.0,
-            "time_to_expiry": 1.0,
-            "volatility": 0.2,
-            "risk_free_rate": 0.05
-        }
-        
-        greeks = calculate_greeks(**params)
-        
-        assert "delta" in greeks
-        assert "gamma" in greeks
-        assert "vega" in greeks
-        assert "theta" in greeks
-        assert "rho" in greeks
-        
-        # Test reasonable ranges
-        assert 0 <= greeks["delta"] <= 1  # Call delta between 0 and 1
-        assert greeks["gamma"] > 0  # Gamma should be positive
-        assert greeks["vega"] > 0  # Vega should be positive
-        assert greeks["theta"] < 0  # Theta should be negative for long options
-    
-    def test_monte_carlo_pricing(self):
-        """Test Monte Carlo option pricing."""
-        params = {
-            "option_type": "call",
-            "spot_price": 100.0,
-            "strike_price": 100.0,
-            "time_to_expiry": 1.0,
-            "volatility": 0.2,
-            "risk_free_rate": 0.05,
-            "simulations": 10000
-        }
-        
-        result = monte_carlo_option_price(**params)
-        
-        assert "price" in result
-        assert "confidence_interval" in result
-        assert result["price"] > 0
-        assert len(result["confidence_interval"]) == 2
-        assert result["confidence_interval"][0] < result["confidence_interval"][1]
+        greeks = post("/greeks", option_type="call", model="black_scholes")["greeks"]
+        assert set(greeks) >= {"delta", "gamma", "vega", "theta", "rho"}
+        assert 0 <= greeks["delta"] <= 1
+        assert greeks["gamma"] > 0
+        assert greeks["vega"] > 0
+        assert greeks["theta"] < 0
+
+    def test_put_delta_is_negative(self):
+        greeks = post("/greeks", option_type="put", model="black_scholes")["greeks"]
+        assert -1 <= greeks["delta"] < 0
+
+    def test_monte_carlo_confidence_interval(self):
+        np.random.seed(11)
+        result = MonteCarlo.price_with_confidence(100.0, 100.0, 1.0, 0.2, 0.05, "call", 20000)
+        lower, upper = result["confidence_interval"]
+        assert lower < result["price"] < upper
+        assert lower < 10.4506 < upper
 
 class TestRiskManagement:
     """Test risk management calculations."""
@@ -455,62 +441,24 @@ class TestRiskManagement:
         assert max_drawdown > -1  # Should be greater than -100%
 
 class TestAPIIntegration:
-    """Test API integration and endpoints."""
-    
+    """HTTP behaviour of the FastAPI app."""
+
     def test_health_endpoint(self):
-        """Test health check endpoint."""
-        # This would test the actual API endpoint
-        # For now, we'll simulate the response
-        health_response = {
-            "status": "healthy",
-            "timestamp": datetime.now().isoformat(),
-            "version": "1.0.0"
-        }
-        
-        assert health_response["status"] == "healthy"
-        assert "timestamp" in health_response
-        assert "version" in health_response
-    
-    def test_option_pricing_endpoint(self):
-        """Test option pricing API endpoint."""
-        # Simulate API request
-        request_data = {
-            "option_type": "call",
-            "spot_price": 100.0,
-            "strike_price": 100.0,
-            "time_to_expiry": 1.0,
-            "volatility": 0.2,
-            "risk_free_rate": 0.05,
-            "model": "black_scholes"
-        }
-        
-        # Simulate API response
-        response = calculate_option_price(**request_data)
-        
-        assert "price" in response
-        assert "greeks" in response
-        assert response["price"] > 0
-    
-    def test_greeks_endpoint(self):
-        """Test Greeks calculation API endpoint."""
-        # Simulate API request
-        request_data = {
-            "option_type": "call",
-            "spot_price": 100.0,
-            "strike_price": 100.0,
-            "time_to_expiry": 1.0,
-            "volatility": 0.2,
-            "risk_free_rate": 0.05
-        }
-        
-        # Simulate API response
-        response = calculate_greeks(**request_data)
-        
-        assert "delta" in response
-        assert "gamma" in response
-        assert "vega" in response
-        assert "theta" in response
-        assert "rho" in response
+        r = client.get("/health")
+        assert r.status_code == 200
+
+    def test_root_lists_endpoints(self):
+        body = client.get("/").json()
+        assert body["endpoints"]["pricing"] == "/api/v1/price"
+
+    def test_invalid_option_type_is_rejected(self):
+        r = client.post("/api/v1/price", json={**ATM, "option_type": "straddle", "model": "black_scholes"})
+        assert r.status_code == 422
+
+    def test_negative_volatility_is_rejected(self):
+        r = client.post("/api/v1/price", json={**ATM, "volatility": -0.2, "option_type": "call",
+                                               "model": "black_scholes"})
+        assert r.status_code in (400, 422)
 
 class TestPerformanceMetrics:
     """Test performance and accuracy metrics."""
