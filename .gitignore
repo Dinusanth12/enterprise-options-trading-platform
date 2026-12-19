@@ -171,3 +171,7 @@ logs/
 *.temp
 temp/
 tmp/
+
+# Local working notes and IDE state (not part of the published project)
+notes/
+.vs/
