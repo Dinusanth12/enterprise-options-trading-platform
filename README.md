@@ -1,5 +1,7 @@
 # 🏦 Enterprise Options Trading Platform
 
+[![ci](https://github.com/Dinusanth12/enterprise-options-trading-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Dinusanth12/enterprise-options-trading-platform/actions/workflows/ci.yml)
+
 A professional-grade options pricing and trading simulator with real-time market data, advanced analytics, and institutional trading tools.
 
 ## 🚀 Quick Start
