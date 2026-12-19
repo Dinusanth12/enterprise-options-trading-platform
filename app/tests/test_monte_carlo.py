@@ -375,3 +375,29 @@ class TestMonteCarlo:
         lower, upper = result["confidence_interval"]
         center = (lower + upper) / 2
         assert abs(center - result["price"]) < 0.1
+
+
+# Regression: the finite-difference Greeks used independent draws for each bumped price, so
+# sampling noise of order 1/h swamped them (call rho came out near -50, gamma 5x too high).
+# They now share one seed per Greek; each must land near the closed-form Black-Scholes value.
+@pytest.mark.parametrize("greek, takes_type, tol", [
+    ("delta", True, 0.01),
+    ("gamma", False, 0.002),
+    ("vega", False, 1.0),
+    ("theta", True, 0.3),
+    ("rho", True, 1.5),
+])
+@pytest.mark.parametrize("option_type", ["call", "put"])
+def test_greeks_match_black_scholes(greek, takes_type, tol, option_type):
+    from app.core.black_scholes import BlackScholes
+
+    np.random.seed(7)
+    args = (100.0, 100.0, 1.0, 0.2, 0.05)
+    mc = getattr(MonteCarlo, greek)(*args, option_type, 50000, True)
+    bs = getattr(BlackScholes, greek)(*args, *((option_type,) if takes_type else ()))
+    assert abs(mc - bs) < tol, f"{greek} {option_type}: MC {mc:.4f} vs BS {bs:.4f}"
+
+
+def test_rho_is_finite_at_zero_rate():
+    np.random.seed(7)
+    assert np.isfinite(MonteCarlo.rho(100.0, 100.0, 1.0, 0.2, 0.0, "call", 20000, True))

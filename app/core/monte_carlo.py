@@ -18,8 +18,18 @@ class MonteCarlo:
     """
     
     @staticmethod
+    def _common_seed() -> int:
+        """Seed shared by every price inside one finite-difference Greek.
+
+        Independent draws for the bumped prices add sampling noise of order 1/h, which
+        swamped rho (a 0.0005 bump turned call rho negative). Drawing the seed from the
+        global generator keeps np.random.seed reproducibility.
+        """
+        return int(np.random.randint(0, 2**31 - 1))
+
+    @staticmethod
     def _generate_paths(spot: float, time: float, volatility: float, 
-                        risk_free_rate: float, simulations: int) -> np.ndarray:
+                        risk_free_rate: float, simulations: int, rng=None) -> np.ndarray:
         """
         Generate Monte Carlo price paths using geometric Brownian motion.
         
@@ -38,7 +48,7 @@ class MonteCarlo:
         diffusion = volatility * np.sqrt(time)
         
         # Generate random normal variates
-        z = np.random.standard_normal(simulations)
+        z = (np.random if rng is None else rng).standard_normal(simulations)
         
         # Calculate final prices
         final_prices = spot * np.exp(drift + diffusion * z)
@@ -47,7 +57,7 @@ class MonteCarlo:
     
     @staticmethod
     def _generate_antithetic_paths(spot: float, time: float, volatility: float, 
-                                  risk_free_rate: float, simulations: int) -> Tuple[np.ndarray, np.ndarray]:
+                                  risk_free_rate: float, simulations: int, rng=None) -> Tuple[np.ndarray, np.ndarray]:
         """
         Generate Monte Carlo price paths with antithetic variates.
         
@@ -66,7 +76,7 @@ class MonteCarlo:
         diffusion = volatility * np.sqrt(time)
         
         # Generate random normal variates
-        z = np.random.standard_normal(simulations)
+        z = (np.random if rng is None else rng).standard_normal(simulations)
         
         # Regular paths
         final_prices = spot * np.exp(drift + diffusion * z)
@@ -100,7 +110,7 @@ class MonteCarlo:
     @staticmethod
     def price(spot: float, strike: float, time: float, volatility: float, 
               risk_free_rate: float, option_type: Literal["call", "put"], 
-              simulations: int = 10000, use_antithetic: bool = True) -> float:
+              simulations: int = 10000, use_antithetic: bool = True, rng=None) -> float:
         """
         Calculate option price using Monte Carlo simulation.
         
@@ -113,6 +123,8 @@ class MonteCarlo:
             option_type: "call" or "put"
             simulations: Number of simulation paths
             use_antithetic: Whether to use antithetic variates
+            rng: Optional numpy Generator. The Greeks pass generators built from one shared
+                seed so every bumped price sees the same draws (common random numbers).
             
         Returns:
             Option price
@@ -126,7 +138,7 @@ class MonteCarlo:
         if use_antithetic:
             # Generate paths with antithetic variates
             final_prices, antithetic_prices = MonteCarlo._generate_antithetic_paths(
-                spot, time, volatility, risk_free_rate, simulations
+                spot, time, volatility, risk_free_rate, simulations, rng
             )
             
             # Calculate payoffs for both regular and antithetic paths
@@ -138,7 +150,7 @@ class MonteCarlo:
         else:
             # Generate regular paths only
             final_prices = MonteCarlo._generate_paths(
-                spot, time, volatility, risk_free_rate, simulations
+                spot, time, volatility, risk_free_rate, simulations, rng
             )
             avg_payoffs = MonteCarlo._calculate_payoff(final_prices, strike, option_type)
         
@@ -229,14 +241,15 @@ class MonteCarlo:
             Option Delta
         """
         h = spot * 0.01  # 1% change in spot price
+        seed = MonteCarlo._common_seed()
         
         price_up = MonteCarlo.price(
             spot + h, strike, time, volatility, risk_free_rate, 
-            option_type, simulations, use_antithetic
+            option_type, simulations, use_antithetic, np.random.default_rng(seed)
         )
         price_down = MonteCarlo.price(
             spot - h, strike, time, volatility, risk_free_rate, 
-            option_type, simulations, use_antithetic
+            option_type, simulations, use_antithetic, np.random.default_rng(seed)
         )
         
         return (price_up - price_down) / (2 * h)
@@ -262,18 +275,19 @@ class MonteCarlo:
             Option Gamma
         """
         h = spot * 0.01  # 1% change in spot price
+        seed = MonteCarlo._common_seed()
         
         price_up = MonteCarlo.price(
             spot + h, strike, time, volatility, risk_free_rate, 
-            option_type, simulations, use_antithetic
+            option_type, simulations, use_antithetic, np.random.default_rng(seed)
         )
         price_center = MonteCarlo.price(
             spot, strike, time, volatility, risk_free_rate, 
-            option_type, simulations, use_antithetic
+            option_type, simulations, use_antithetic, np.random.default_rng(seed)
         )
         price_down = MonteCarlo.price(
             spot - h, strike, time, volatility, risk_free_rate, 
-            option_type, simulations, use_antithetic
+            option_type, simulations, use_antithetic, np.random.default_rng(seed)
         )
         
         return (price_up - 2 * price_center + price_down) / (h ** 2)
@@ -299,14 +313,15 @@ class MonteCarlo:
             Option Vega
         """
         h = volatility * 0.01  # 1% change in volatility
+        seed = MonteCarlo._common_seed()
         
         price_up = MonteCarlo.price(
             spot, strike, time, volatility + h, risk_free_rate, 
-            option_type, simulations, use_antithetic
+            option_type, simulations, use_antithetic, np.random.default_rng(seed)
         )
         price_down = MonteCarlo.price(
             spot, strike, time, volatility - h, risk_free_rate, 
-            option_type, simulations, use_antithetic
+            option_type, simulations, use_antithetic, np.random.default_rng(seed)
         )
         
         return (price_up - price_down) / (2 * h)
@@ -332,15 +347,16 @@ class MonteCarlo:
             Option Theta (per year)
         """
         h = max(time * 0.01, 0.001)  # 1% change in time, minimum 0.001
+        seed = MonteCarlo._common_seed()
         
         # Use backward difference for theta (time decay)
         price_current = MonteCarlo.price(
             spot, strike, time, volatility, risk_free_rate, 
-            option_type, simulations, use_antithetic
+            option_type, simulations, use_antithetic, np.random.default_rng(seed)
         )
         price_future = MonteCarlo.price(
             spot, strike, time + h, volatility, risk_free_rate, 
-            option_type, simulations, use_antithetic
+            option_type, simulations, use_antithetic, np.random.default_rng(seed)
         )
         
         return (price_current - price_future) / h
@@ -365,15 +381,16 @@ class MonteCarlo:
         Returns:
             Option Rho
         """
-        h = risk_free_rate * 0.01  # 1% change in risk-free rate
+        h = 1e-4  # one basis point; a relative bump is zero when the rate is zero
+        seed = MonteCarlo._common_seed()
         
         price_up = MonteCarlo.price(
             spot, strike, time, volatility, risk_free_rate + h, 
-            option_type, simulations, use_antithetic
+            option_type, simulations, use_antithetic, np.random.default_rng(seed)
         )
         price_down = MonteCarlo.price(
             spot, strike, time, volatility, risk_free_rate - h, 
-            option_type, simulations, use_antithetic
+            option_type, simulations, use_antithetic, np.random.default_rng(seed)
         )
         
         return (price_up - price_down) / (2 * h)
