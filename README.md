@@ -1,244 +1,82 @@
-# 🏦 Enterprise Options Trading Platform
+# Enterprise Options Trading Platform
 
 [![ci](https://github.com/Dinusanth12/enterprise-options-trading-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Dinusanth12/enterprise-options-trading-platform/actions/workflows/ci.yml)
 
-A professional-grade options pricing and trading simulator with real-time market data, advanced analytics, and institutional trading tools.
+An options pricing engine with a REST API and a Streamlit dashboard. It prices European and American options three ways (Black-Scholes, a binomial tree and Monte Carlo with antithetic variates), computes every Greek, and draws price and Greek surfaces across strikes and expiries. It is a learning and research project: nothing here connects to a broker or moves money.
 
-## 🚀 Quick Start
+## What is real and what is a mockup
 
-### Option 1: Simple Launcher (Recommended)
+| Part | Status |
+|---|---|
+| Pricing engine (`app/core/`) | Real. Black-Scholes, binomial tree and Monte Carlo, each tested against known values |
+| Greeks and surfaces (`app/api/`) | Real. FastAPI endpoints for prices, Greeks, model comparison and surfaces |
+| Analytics tab | Real. Calls the API for prices, Greeks and surfaces |
+| Dashboard quotes | Recent prices for SPY, QQQ, IWM, GLD and TLT from Yahoo Finance through yfinance; simulated numbers if the download fails |
+| Risk, Portfolio, Trading and Reports tabs | Interface mockups filled with sample data. The VaR chart and order confirmations are generated, not computed from positions |
+
+## Run it
+
 ```bash
-python start_app.py
+pip install -r requirements.txt   # the full set, including the dashboard
+python start_app.py               # starts the API and the dashboard, opens the browser
 ```
 
-This will:
-- ✅ Check all dependencies
-- 🚀 Start both backend and frontend servers
-- 🌐 Open the application in your browser
-- 📊 Provide real-time market data
+Or start the two halves yourself:
 
-### Option 2: Manual Start
 ```bash
-# Terminal 1 - Start Backend
-python run_backend.py
-
-# Terminal 2 - Start Frontend  
-python run_enterprise_frontend.py
+python run_backend.py             # API on http://localhost:8000, docs at /docs
+python run_enterprise_frontend.py # dashboard on http://localhost:8501
 ```
 
-## 📊 Features
+`docker-compose up` runs the API and the dashboard in containers.
 
-### 🎯 **Dashboard**
-- Real-time market overview with live data
-- Portfolio summary and performance metrics
-- Quick action buttons for common tasks
+## The API
 
-### 🛡️ **Risk Management**
-- Value at Risk (VaR) analysis
-- Stress testing with multiple scenarios
-- Risk limits monitoring
-- Compliance reporting
+| Endpoint | What it returns |
+|---|---|
+| `POST /api/v1/price` | An option price from the chosen model |
+| `POST /api/v1/greeks` | Delta, gamma, theta, vega and rho |
+| `GET /api/v1/greeks/{greek}` | One Greek |
+| `GET /api/v1/compare` | The same option priced by all three models side by side |
+| `POST /api/v1/surface/price` | A price surface over strikes and expiries |
+| `POST /api/v1/surface/greek/{greek}` | A surface for one Greek |
+| `GET /api/v1/health` | Service status |
 
-### 📈 **Analytics Engine**
-- Greeks analysis (Delta, Gamma, Vega, Theta, Rho)
-- 3D volatility surfaces
-- Monte Carlo simulations
-- Advanced statistical models
+Interactive documentation for every endpoint is at http://localhost:8000/docs once the API is running.
 
-### 💼 **Portfolio Management**
-- Position tracking and P&L analysis
-- Performance metrics (Sharpe ratio, drawdown)
-- Asset allocation visualization
-- Risk decomposition
+## How the models work
 
-### 🎯 **Trading Interface**
-- Order management (market, limit, stop)
-- Real-time market data
-- Position tracking
-- Algorithmic trading strategies
+- **Black-Scholes** gives the closed-form price and Greeks for European options.
+- **The binomial tree** steps the stock up or down over many small periods and works backward from expiry, checking at each node whether exercising early is worth more. That is what prices American options.
+- **Monte Carlo** simulates thousands of price paths and averages the payoff. Each random path is paired with its mirror image (antithetic variates), which cancels much of the noise and narrows the error for the same number of paths.
+- **The comparison endpoint** prices one option all three ways, so you can watch the tree and the simulation converge on the Black-Scholes value as steps and paths increase.
 
-### 📋 **Reports**
-- Comprehensive reporting system
-- Multiple export formats (PDF, Excel, CSV)
-- Custom date ranges
-- Automated report generation
+## Tests
 
-## 🔧 Requirements
+```bash
+pip install -r requirements-ci.txt
+python -m pytest -q
+```
 
-- **Python**: 3.8 or higher
-- **Dependencies**: All automatically checked and installed
+The model tests in `app/tests/` (91 cases) check Black-Scholes against textbook values, put-call parity, the tree converging to Black-Scholes, the early-exercise premium on American puts, and the Monte Carlo estimate landing inside its error band. CI runs them on every push. `requirements-ci.txt` skips the machine learning libraries in `requirements.txt` (several GB); the tests that need them skip themselves.
 
-## 📦 Installation
+## Layout
 
-1. **Clone the repository**
-   ```bash
-   git clone <repository-url>
-   cd "Options Pricing Engine w Greeks"
-   ```
+```
+app/
+  core/       pricing models (models.py, binomial_tree.py, monte_carlo.py)
+  api/        FastAPI routes for price, greeks and surfaces
+  main.py     the API app
+  tests/      model tests
+ui/
+  enterprise_app.py   the Streamlit dashboard
+  components/         one file per tab
+  utils/              API client and Yahoo Finance quotes
+start_app.py          starts both and opens the browser
+```
 
-2. **Install dependencies** (if needed)
-   ```bash
-   pip install streamlit plotly pandas numpy yfinance scikit-learn requests
-   ```
+## Troubleshooting
 
-3. **Start the application**
-   ```bash
-   python start_app.py
-   ```
-
-## 🌐 Access Points
-
-- **Frontend**: http://localhost:8501
-- **Backend API**: http://localhost:8000
-- **API Documentation**: http://localhost:8000/docs
-
-## 📊 Real Market Data
-
-The application uses real market data from:
-- **SPY** (S&P 500 ETF)
-- **QQQ** (NASDAQ-100 ETF)
-- **IWM** (Russell 2000 ETF)
-- **GLD** (Gold ETF)
-- **TLT** (Treasury Bond ETF)
-
-## 🎯 How to Use
-
-### 1. **Dashboard Tab**
-- View real-time market data
-- Check portfolio performance
-- Access quick actions
-
-### 2. **Risk Management Tab**
-- Monitor VaR metrics
-- Run stress tests
-- Set risk limits
-
-### 3. **Analytics Tab**
-- Calculate option prices and Greeks
-- Generate volatility surfaces
-- Run Monte Carlo simulations
-
-### 4. **Portfolio Tab**
-- Track positions and P&L
-- Analyze performance
-- Generate reports
-
-### 5. **Trading Tab**
-- Place orders
-- Monitor positions
-- Access real-time data
-
-### 6. **Reports Tab**
-- Generate custom reports
-- Export data in various formats
-- Schedule automated reports
-
-## 🔧 Configuration
-
-### Sidebar Controls
-- **Option Parameters**: Set strike, expiry, volatility
-- **Risk Settings**: Configure VaR and limits
-- **Trading Settings**: Position sizes and alerts
-- **Analytics Settings**: Model parameters
-
-### Real-time Features
-- Live market data updates
-- Automatic portfolio rebalancing
-- Risk alert notifications
-- Performance tracking
-
-## 🛠️ Troubleshooting
-
-### Common Issues
-
-1. **Port already in use**
-   - The launcher automatically kills conflicting processes
-   - If issues persist, restart your computer
-
-2. **Missing dependencies**
-   - Run: `pip install streamlit plotly pandas numpy yfinance scikit-learn requests`
-
-3. **Python version issues**
-   - Ensure Python 3.8+ is installed
-   - Check with: `python --version`
-
-4. **Browser not opening**
-   - Manually navigate to: http://localhost:8501
-
-### Getting Help
-
-- Check the console output for error messages
-- Verify both backend and frontend are running
-- Ensure no firewall is blocking the ports
-
-## 🎯 Professional Features
-
-### Institutional-Grade Tools
-- Advanced risk management
-- Real-time market data
-- Professional analytics
-- Comprehensive reporting
-
-### Enterprise Security
-- Secure API endpoints
-- Input validation
-- Error handling
-- Logging and monitoring
-
-### Scalable Architecture
-- Modular component design
-- RESTful API
-- Real-time updates
-- Performance optimization
-
-## 📈 Use Cases
-
-### For Traders
-- Option pricing and analysis
-- Risk assessment
-- Portfolio management
-- Strategy testing
-
-### For Analysts
-- Market research
-- Volatility analysis
-- Performance evaluation
-- Report generation
-
-### For Institutions
-- Risk management
-- Compliance monitoring
-- Portfolio optimization
-- Trading automation
-
-## 🚀 Advanced Features
-
-### Real-time Data
-- Live market prices
-- Option chain data
-- Volatility surfaces
-- Market depth
-
-### Analytics
-- Greeks calculations
-- Monte Carlo simulations
-- Statistical models
-- Machine learning integration
-
-### Risk Management
-- VaR calculations
-- Stress testing
-- Scenario analysis
-- Risk decomposition
-
-### Trading Tools
-- Order management
-- Position tracking
-- Algorithmic strategies
-- Performance analytics
-
----
-
-**🎉 Ready to trade like a professional!**
-
-Start the application with `python start_app.py` and experience institutional-grade options trading tools with real market data.
+- **Port in use:** another program holds port 8000 or 8501; close it, or start the halves by hand on other ports.
+- **Dashboard does not open:** go to http://localhost:8501 yourself.
+- **No quotes:** Yahoo Finance may be unreachable or rate limiting; the dashboard falls back to simulated numbers and keeps working.
